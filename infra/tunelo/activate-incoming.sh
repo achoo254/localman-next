@@ -55,7 +55,7 @@ for part in server.mjs package.json static; do
 done
 
 # Same files as the running release: nothing to restart.
-digest() { (cd "$1" && find . -type f ! -path './node_modules/*' ! -name pnpm-lock.yaml ! -name package-lock.json -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+digest() { (cd "$1" && find . -type f ! -path './node_modules/*' ! -name pnpm-lock.yaml ! -name package-lock.json ! -name pnpm-workspace.yaml -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
 prev="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
 if [ -n "$prev" ] && [ -d "$prev" ] && [ "$(digest "$prev")" = "$(digest "$DST")" ]; then
 	rm -rf "${DST:?}"
@@ -78,11 +78,14 @@ if [ "$host_drift" = 1 ]; then echo "warning: $SETUP_HINT to install them" >&2; 
 echo "== production dependencies (as $APP_USER, never as root)"
 # Install scripts of the dependencies run as the app user, which runs this code anyway, in a throwaway home. `node` is
 # the server's runtime copy; npx and npm come from /opt/node22, which every user can read (root's nvm tree cannot be).
+# pnpm 11 runs no dependency build script unless allowed: bcrypt (native) is the one the server needs. The list is
+# this script's, not the release's.
+printf 'allowBuilds:\n  bcrypt: true\n' >"$DST/pnpm-workspace.yaml"
 chown -R "$APP_USER:$APP_USER" "$DST"
 install_home="$(mktemp -d)"
 chown "$APP_USER:$APP_USER" "$install_home"
 install_ok=1
-runuser -u "$APP_USER" -- env HOME="$install_home" npm_config_cache="$install_home/npm" \
+runuser -u "$APP_USER" -- env CI=true HOME="$install_home" npm_config_cache="$install_home/npm" \
 	PATH="$ROOT/runtime:$SHARED_NODE_BIN:/usr/bin:/bin" \
 	sh -c "cd '$DST' && { npx --yes pnpm@$PNPM_VERSION install --prod --no-frozen-lockfile --reporter=silent || npm install --omit=dev --no-audit --no-fund; }" 9>&- ||
 	install_ok=0
