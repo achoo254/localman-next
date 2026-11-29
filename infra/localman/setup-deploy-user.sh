@@ -6,6 +6,8 @@
 # reinstalls the sudo command. The user can only write /opt/localman/ci-incoming
 # and run one root-owned command through sudo:
 # /usr/local/sbin/localman-activate-incoming <release-id>.
+# Admin setup: run it from a copy of infra/ taken from a checkout (an admin login), never from a
+# release upload; it installs the activation command from that copy.
 set -euo pipefail
 USER_NAME=localman-deploy
 ROOT=/opt/localman
@@ -28,7 +30,10 @@ fi
 
 install -d -m 750 -o "$USER_NAME" -g "$USER_NAME" "$ROOT/ci-incoming"
 install -m 755 -o root -g root "$(dirname "$0")/activate-incoming.sh" /usr/local/sbin/localman-activate-incoming
-printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/localman-activate-incoming\n' "$USER_NAME" >/etc/sudoers.d/localman-deploy
-chmod 440 /etc/sudoers.d/localman-deploy
-visudo -cf /etc/sudoers.d/localman-deploy
+# Checked with visudo before it goes in: a broken file in sudoers.d breaks sudo for everyone.
+rules="$(mktemp)"
+trap 'rm -f "$rules"' EXIT
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/localman-activate-incoming\n' "$USER_NAME" >"$rules"
+visudo -cf "$rules" >/dev/null
+install -m 440 -o root -g root "$rules" /etc/sudoers.d/localman-deploy
 echo "setup-deploy-user: done"

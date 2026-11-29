@@ -4,7 +4,8 @@
 #   bash /opt/localman/infra/activate-release.sh <release-id>
 # 1. setup-server.sh (idempotent: user, dirs, Node runtime, cron, logrotate);
 # 2. runtime dependencies from the shipped lockfile (--frozen-lockfile),
-#    then the release's tenant indexes built while the current release
+#    installed as the user `localman`, never as root (install scripts of a
+#    dependency must not run as root), then the release's tenant indexes built while the current release
 #    still serves (create-tenant-indexes.mjs: builds every index;
 #    idempotent), so the new process
 #    starts within switch-release.sh's 30 seconds;
@@ -19,6 +20,8 @@ set -euo pipefail
 APP_DIR=/opt/localman
 RELEASES="$APP_DIR/releases"
 INFRA="$APP_DIR/infra"
+APP_USER=localman
+SHARED_NODE_BIN=/opt/node22/bin
 KEEP=5
 ASSET_DAYS=14
 PNPM_VERSION=11.9.0
@@ -42,8 +45,22 @@ previous=""
 if [ -L "$APP_DIR/current" ]; then previous="$(basename "$(readlink "$APP_DIR/current")")"; fi
 [ "$previous" != "$id" ] || die "$id is already the current release"
 
-echo "== runtime dependencies"
-(cd "$new/api" && npx --yes "pnpm@$PNPM_VERSION" install --prod --frozen-lockfile --reporter=silent)
+echo "== runtime dependencies (as $APP_USER, never as root)"
+# Install scripts of the dependencies run as the app user, which runs this code anyway, in a throwaway home. `node` is
+# the app's runtime copy (the Node the API runs on); npx comes from /opt/node22, which every user can read (root's
+# nvm tree cannot be).
+[ -x "$SHARED_NODE_BIN/npx" ] || die "no $SHARED_NODE_BIN/npx to install the dependencies with"
+chown -R "$APP_USER:$APP_USER" "$new/api"
+install_home="$(mktemp -d)"
+chown "$APP_USER:$APP_USER" "$install_home"
+runuser -u "$APP_USER" -- env HOME="$install_home" npm_config_cache="$install_home/npm" \
+	PATH="$APP_DIR/runtime:$SHARED_NODE_BIN:/usr/bin:/bin" \
+	sh -c "cd '$new/api' && npx --yes pnpm@$PNPM_VERSION install --prod --frozen-lockfile --reporter=silent" ||
+	{ rm -rf "$install_home"; die "installing the runtime dependencies failed; current release unchanged"; }
+rm -rf "$install_home"
+chown -R root:root "$new/api"
+find "$new/api" -type d -exec chmod 755 {} +
+find "$new/api" -type f -exec chmod go-w,a+r {} +
 
 echo "== tenant indexes"
 (cd "$new/api" && runuser -u localman -- "$APP_DIR/runtime/node" \

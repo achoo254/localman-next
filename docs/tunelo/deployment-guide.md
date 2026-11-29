@@ -52,7 +52,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST https://localman.hoandat.com/tu
 
 Log của process mới phải có `MongoDB connected` và các tunnel cũ `Tunnel registered` lại; không dòng nào chứa token.
 Lùi tunelo-server: trỏ `current` về release trước (`ln -sfn releases/<id> current.next && mv -T current.next current`
-trong `/var/www/tunelo`), `pm2 delete tunelo && pm2 start current/ecosystem.config.cjs && pm2 save`; dữ liệu chỉ cần
+trong `/var/www/tunelo`), `pm2 delete tunelo && pm2 start infra/ecosystem.config.cjs && pm2 save`; dữ liệu chỉ cần
 `mongorestore` khi bản mới đã ghi vào DB.
 
 ### Server — deploy qua CI
@@ -65,18 +65,31 @@ trong `/var/www/tunelo`), `pm2 delete tunelo && pm2 start current/ecosystem.conf
 
 - `flock` trên `/run/tunelo-activate.lock`; release thành `/var/www/tunelo/releases/<id>`, symlink `current`; giữ 5 bản.
 - Release có file y hệt bản đang chạy thì bỏ, không restart: push chỉ đổi Localman không làm rớt tunnel.
-- `pnpm install --prod`, `pm2 delete` + `pm2 start current/ecosystem.config.cjs`, đợi `/health` 20 giây; hỏng thì trỏ
-  lại release trước (lần đầu: các file cũ nằm thẳng trong `/var/www/tunelo`) và thoát 1.
+- `pnpm install --prod` **bằng user `tunelo`** (HOME tạm, `npx` của `/opt/node22`; không bao giờ bằng root),
+  `pm2 delete` + `pm2 start /var/www/tunelo/infra/ecosystem.config.cjs` (bản đã cài, không phải bản trong release), đợi
+  `/health` 20 giây; hỏng thì trỏ lại release trước (lần đầu: các file cũ nằm thẳng trong `/var/www/tunelo`) và thoát 1.
+- Process `tunelo` chạy bằng user hệ thống `tunelo` (`uid`/`gid` trong ecosystem), Node là bản sao
+  `/var/www/tunelo/runtime/node` của Node nvm của root; `.env` là `root:tunelo` 640.
+
+Bản upload **không đổi được máy chủ**: user `tunelo`, bản sao Node, quyền `.env`, ecosystem pm2 và chính lệnh activate
+chỉ cài bằng [`setup-server.sh`](../../infra/tunelo/setup-server.sh) từ máy dev qua SSH admin:
+`VPS_HOST=<ssh alias root> bash infra/tunelo/deploy.sh --setup-only`. Activate chỉ so sánh: `ecosystem.config.cjs` hay
+`activate-incoming.sh` của bản upload khác bản đang cài thì in cảnh báo và vẫn kích hoạt code. Lý do: khoá deploy nằm
+trên GitHub; nếu lộ, bản upload không được là đường lên root. Đổi hai file đó thì sau khi push chạy `--setup-only`, rồi
+mới deploy. Khi ecosystem đổi và đã có release chạy, `setup-server.sh` dựng lại `tunelo` từ bản mới và đợi `/health`
+20 giây; hỏng thì đặt lại bản cũ (lần đầu: ecosystem trong release, như trước) và thoát 1.
 
 Deploy theo thứ tự ở mục trên khi đổi hợp đồng: đợi deploy của repo trước xanh rồi mới deploy repo sau.
-Dựng user deploy (một lần): chép `infra/tunelo/setup-deploy-user.sh` và `activate-incoming.sh` lên server, chạy
+Dựng user deploy (một lần): chạy `deploy.sh --setup-only` như trên, chép `infra/tunelo/setup-deploy-user.sh` và
+`activate-incoming.sh` (từ checkout, không lấy từ bản upload) lên server, chạy
 `bash infra/tunelo/setup-deploy-user.sh < tunelo-deploy.pub` bằng root.
 
 **Dự phòng khi CI hỏng:** `VPS_HOST=<ssh alias root> bash infra/tunelo/deploy.sh` từ chối cây chưa sạch và commit chưa
-lên `origin/main`, build bằng cùng `build-release.sh`, upload vào `ci-incoming` rồi chạy đúng bước activate như CI.
+lên `origin/main`, chạy `setup-server.sh` như `--setup-only`, build bằng cùng `build-release.sh`, upload vào
+`ci-incoming` rồi chạy đúng bước activate như CI.
 
 Deploy **không** đồng bộ `.env` — file secret nằm sẵn trên server tại
-`/var/www/tunelo/.env` và được `infra/tunelo/ecosystem.config.cjs` nạp qua `--env-file`.
+`/var/www/tunelo/.env` (`root:tunelo` 640) và được `infra/tunelo/ecosystem.config.cjs` nạp qua `--env-file`.
 Server **bắt buộc** `MONGO_URI` (thiếu thì process dừng lúc khởi động,
 `apps/tunelo-server/src/key-store/create-key-store.ts`). Danh sách biến và giải thích:
 `apps/tunelo-server/.env.example`; bản sao production ở iCloud `ENV production/tunelo/.env`.
@@ -207,7 +220,8 @@ The deployed file is `infra/tunelo/nginx.conf`, installed as
 
 ## PM2
 
-pm2 app `tunelo` chạy `/var/www/tunelo/current/server.mjs` theo `current/ecosystem.config.cjs` (đi theo release);
+pm2 app `tunelo` chạy `/var/www/tunelo/current/server.mjs` bằng user `tunelo` theo
+`/var/www/tunelo/infra/ecosystem.config.cjs` (bản do `setup-server.sh` cài, không đi theo release);
 `activate-incoming.sh` tạo lại app mỗi lần đổi release. Kiểm sau deploy: `pm2 status tunelo`,
 `curl http://127.0.0.1:3001/health` trên server.
 

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds a Localman release into <out-dir>: api/ (bundle, runtime package.json and lockfile), web/, nginx/ (CSP hashes
-# of this build and the server IP filled in) and infra/ (the server scripts the activation runs). Used by
-# .github/workflows/deploy.yml and by infra/localman/deploy.sh.
+# of this build and the server IP filled in) and infra/ (the server scripts). Used by .github/workflows/deploy.yml and
+# by infra/localman/deploy.sh. On the server neither is installed: the activation replaces nginx/ with one built from
+# the installed sources, only compares infra/ with the installed scripts and runs those (activate-incoming.sh).
 #   SERVER_PUBLIC_IP=<server IPv4> bash infra/localman/build-release.sh <out-dir>
 # Build-time web settings (VITE_*) are pinned here so a developer's apps/web/.env.local never leaks into production;
 # override with VITE_FEATURES=... / VITE_IDP_ORIGIN=... in the environment.

@@ -1,15 +1,26 @@
-// PM2 ecosystem for production. Each release lives in /var/www/tunelo/releases/<id> with this file;
-// infra/tunelo/activate-incoming.sh points /var/www/tunelo/current at it and runs
-//   pm2 start /var/www/tunelo/current/ecosystem.config.cjs --update-env && pm2 save
+// PM2 ecosystem for production. Each release lives in /var/www/tunelo/releases/<id>; infra/tunelo/activate-incoming.sh
+// points /var/www/tunelo/current at it and runs
+//   pm2 start /var/www/tunelo/infra/ecosystem.config.cjs --update-env && pm2 save
+// with this file as installed by infra/tunelo/setup-server.sh (an admin login), never the copy a release carries.
 // The env file stays in /var/www/tunelo, outside the releases, loaded with Node's --env-file flag.
+//
+// The process runs as the system user `tunelo`, not root: the code of a release comes from CI. It is started as a
+// plain binary (`interpreter: "none"`): with a Node interpreter pm2 would load its own ProcessContainerFork.js from
+// root's nvm tree, which `tunelo` cannot read. setup-server.sh copies root's Node to /var/www/tunelo/runtime/node.
 
 module.exports = {
 	apps: [
 		{
 			name: "tunelo",
-			script: "server.mjs",
+			script: "/var/www/tunelo/runtime/node",
+			interpreter: "none",
+			args: [
+				"--env-file=/var/www/tunelo/.env",
+				"/var/www/tunelo/current/server.mjs",
+			],
 			cwd: "/var/www/tunelo/current",
-			node_args: "--env-file=/var/www/tunelo/.env",
+			uid: "tunelo",
+			gid: "tunelo",
 			instances: 1,
 			exec_mode: "fork",
 			autorestart: true,

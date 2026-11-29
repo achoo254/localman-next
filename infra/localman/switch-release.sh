@@ -5,7 +5,9 @@
 #   ls /opt/localman/releases
 #   bash /opt/localman/infra/switch-release.sh <release-id>
 # Order: install the release's nginx config (its CSP hashes match its
-# index.html) and keep the old one if `nginx -t` fails; flip the symlink
+# index.html; activate-incoming.sh built it from the installed
+# /opt/localman/infra/nginx, never from the upload) and keep the old one if
+# `nginx -t` fails; flip the symlink
 # atomically; reload nginx; reload (or recreate) the API; health checks.
 # Exit 1 when any step fails; the caller decides whether to switch back.
 set -euo pipefail

@@ -5,7 +5,8 @@
 # Localman: build the release
 # (infra/localman/build-release.sh), upload it as the restricted `localman-deploy` user to
 # /opt/localman/ci-incoming/<id> and switch through the one sudo command that user has
-# (infra/localman/activate-incoming.sh: flock, server scripts from the release, then activate-release.sh: install,
+# (infra/localman/activate-incoming.sh: flock, the installed server scripts and nginx sources, never the release's,
+# then activate-release.sh: install as the app user,
 # tenant indexes, switch, health, previous release back on failure). Building (which runs dependency code) happens in
 # a job without the deploy key; the deploy job only downloads the artifact, uploads and activates it.
 # The rule for every repo: docs/deploy-standard.md in the hoandat-app workspace.

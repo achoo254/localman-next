@@ -6,6 +6,8 @@
 # reinstalls the sudo command. The user can only write /var/www/tunelo/ci-incoming
 # and run one root-owned command through sudo:
 # /usr/local/sbin/tunelo-activate-incoming <release-id>.
+# Admin setup: run it from a copy of infra/ taken from a checkout (an admin login), never from a
+# release upload; it installs the activation command from that copy.
 set -euo pipefail
 USER_NAME=tunelo-deploy
 ROOT=/var/www/tunelo
@@ -28,7 +30,10 @@ fi
 
 install -d -m 750 -o "$USER_NAME" -g "$USER_NAME" "$ROOT/ci-incoming"
 install -m 755 -o root -g root "$(dirname "$0")/activate-incoming.sh" /usr/local/sbin/tunelo-activate-incoming
-printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/tunelo-activate-incoming\n' "$USER_NAME" >/etc/sudoers.d/tunelo-deploy
-chmod 440 /etc/sudoers.d/tunelo-deploy
-visudo -cf /etc/sudoers.d/tunelo-deploy
+# Checked with visudo before it goes in: a broken file in sudoers.d breaks sudo for everyone.
+rules="$(mktemp)"
+trap 'rm -f "$rules"' EXIT
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/tunelo-activate-incoming\n' "$USER_NAME" >"$rules"
+visudo -cf "$rules" >/dev/null
+install -m 440 -o root -g root "$rules" /etc/sudoers.d/tunelo-deploy
 echo "setup-deploy-user: done"

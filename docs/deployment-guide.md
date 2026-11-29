@@ -13,7 +13,7 @@ Mọi script nằm ở [`infra/localman/`](../infra/localman/); tài liệu này
 | DNS (Cloudflare, zone `hoandat.com`) | `localman` → `<SERVER_65_IP>` proxied; `*.localman` → `<SERVER_65_IP>` DNS only (Universal SSL miễn phí không phủ wildcard hai cấp) |
 | TLS | Let's Encrypt `localman.hoandat.com` + `*.localman.hoandat.com`, gia hạn bằng DNS-01 Cloudflare (`authenticator = dns-cloudflare`, `renew_hook = systemctl reload nginx`) qua [`issue-wildcard-cert.sh`](../infra/localman/issue-wildcard-cert.sh); dùng cho cả host proxied (SSL "full") lẫn wildcard |
 | Release | `/opt/localman/releases/<id>/{api,web,nginx}` (id = giờ UTC + commit; CI upload vào `/opt/localman/ci-incoming/<id>`, `activate-incoming.sh` chuyển sang đây), symlink `/opt/localman/current` trỏ release đang chạy; giữ 5 release gần nhất. Lên release mới: [`activate-release.sh`](../infra/localman/activate-release.sh); đổi qua lại giữa các release: [`switch-release.sh`](../infra/localman/switch-release.sh) |
-| nginx | `/etc/nginx/conf.d/localman-http.conf` (zone `limit_req`/`limit_conn`, log che secret), `/etc/nginx/conf.d/localman.hoandat.com.conf` (CSP mang hash của đúng bản build), `/etc/nginx/localman/localman-app.inc` (location của dashboard). Mỗi release có bản conf riêng trong `releases/<id>/nginx/`, `switch-release.sh` cài bản đó cùng lúc với đổi symlink; bản gốc ở [`infra/localman/nginx/`](../infra/localman/nginx/), không chép tay |
+| nginx | `/etc/nginx/conf.d/localman-http.conf` (zone `limit_req`/`limit_conn`, log che secret), `/etc/nginx/conf.d/localman.hoandat.com.conf` (CSP mang hash của đúng bản build), `/etc/nginx/localman/localman-app.inc` (location của dashboard). Mỗi release có bản conf riêng trong `releases/<id>/nginx/`, do `activate-incoming.sh` dựng từ bản đã cài trong `/opt/localman/infra/nginx/` (không bao giờ lấy từ bản upload), chỉ điền hash CSP của script inline trong `web/*.html` của release (mỗi hash phải đúng dạng `'sha256-…'`) và IP công khai từ `/opt/localman/server-public-ip`; `switch-release.sh` cài bản đó cùng lúc với đổi symlink; bản gốc ở [`infra/localman/nginx/`](../infra/localman/nginx/), không chép tay |
 | IP client thật | Host proxied dựa vào `set_real_ip_from` (dải Cloudflare) + `real_ip_header CF-Connecting-IP` đã có ở cấp `http` trên server, Localman không lặp lại (`activate-release.sh` cảnh báo nếu thiếu). Host DNS-only `*.localman` không tin header nào (`set_real_ip_from unix:;` trong server block), `$remote_addr` là IP kết nối thật. Site chỉ chuyển `X-Forwarded-For $remote_addr` và `X-Forwarded-Host $host`, API tin proxy `127.0.0.1` (`TRUST_PROXY=127.0.0.1`) |
 | `/internal/` | Chỉ cho `<SERVER_65_IP>` (IdP trên chính server này, đi qua Cloudflare nên sau real-IP là IPv4 công khai của server), `127.0.0.1`, `::1`; nơi khác nhận 403 |
 | `/mcp` | Localman MCP (Streamable HTTP, Bearer token của IdP): `proxy_buffering off` cho SSE, body tối đa 4 MB, `proxy_read_timeout 300s` (Cloudflare vẫn cắt kết nối im lặng sau 100 giây, client MCP tự nối lại). `/.well-known/oauth-protected-resource` (metadata RFC 9728) cũng tới API |
@@ -21,7 +21,7 @@ Mọi script nằm ở [`infra/localman/`](../infra/localman/); tài liệu này
 | Log nginx | Access log format `localman`: che secret trong `/m/{secret}`, token trong `/invite/{token}`, bỏ mọi query string (`code`/`state` của `/auth/callback`, `returnTo` chứa link mời, `?token=`), không ghi host (secret mock) và Referer. Error log của host wildcard, cổng 80 và `location /m/` chỉ ghi mức `crit` vì mỗi dòng lỗi đều nêu host hoặc request; từ chối do `limit_req`/`limit_conn` ghi mức `warn` (không vào error log mức `error`), đếm 429 ở access log |
 | Header của web | CSP (hash các script inline, Turnstile ở `script-src`/`frame-src`, `connect-src 'self'`, `form-action 'self' https://auth.hoandat.com` cho đăng xuất, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, HSTS; chặn nhúng khung vì `*.tunnel.hoandat.com` cùng site chứa HTML tuỳ ý |
 | Process | pm2 `localman-api` ([`ecosystem.config.cjs`](../infra/localman/ecosystem.config.cjs)), fork, **một instance** (rate limit, quota tháng và cache nằm trong bộ nhớ), chạy dưới user hệ thống `localman` với bản sao Node ở `/opt/localman/runtime/node`, mã ở `/opt/localman/current/api`; dashboard `127.0.0.1:4000`, mock runtime `127.0.0.1:4100` |
-| Thư mục | `/opt/localman/{releases,current,infra,runtime,backups}`; `infra/` là bản đồng bộ của `infra/localman/` (script vận hành, ecosystem) |
+| Thư mục | `/opt/localman/{releases,current,infra,runtime,backups}`; `infra/` là bản đồng bộ của `infra/localman/` (script vận hành, ecosystem), chỉ ghi bằng `deploy.sh --infra-only` hoặc `deploy.sh` từ đăng nhập admin |
 | Log | pm2 ghi `/var/log/localman/api.{out,err}.log`, chỉ module `pm2-logrotate` của server xoay (logrotate không đụng, để không xoay hai lần; `setup-server.sh` cảnh báo nếu thiếu module). logrotate chỉ xoay `/var/log/localman/backup.log` và log mongod (`maxsize 500M`) |
 | Cấu hình | `/opt/localman/.env` (root:localman, 640), mẫu [`.env.production.example`](../infra/localman/.env.production.example); không bao giờ sync từ máy dev |
 | Database | systemd `mongod-localman` (sandbox: `ProtectSystem=full`, `ProtectHome`, `PrivateDevices`, `UMask=0077`…), `/etc/mongod-localman.conf`, dữ liệu `/var/lib/mongodb-localman`, log `/var/log/mongodb-localman`, replica set `rs-localman`, cache WiredTiger 0,25 GB; user `localman` chỉ `readWrite` trên db `localman` ([`setup-mongo-localman.sh`](../infra/localman/setup-mongo-localman.sh)) |
@@ -60,7 +60,7 @@ Trên máy deploy: pnpm 11.9, Node ≥ 22.12, ssh tới server qua alias (`SSH_T
 ## Lần đầu
 
 1. **DNS.** Cloudflare: `localman` (proxied) và `*.localman` (DNS only) trỏ `<SERVER_65_IP>`, zone SSL mode "full" (đã có cho IdP). Widget Turnstile cho `localman.hoandat.com`.
-2. **Đồng bộ script lên server.** Từ repo: `SSH_TARGET=<alias> bash infra/localman/deploy.sh --infra-only` (chỉ chép `infra/localman/` vào `/opt/localman/infra`).
+2. **Đồng bộ script lên server.** Từ repo: `SSH_TARGET=<alias> SERVER_PUBLIC_IP=<SERVER_65_IP> bash infra/localman/deploy.sh --infra-only` (chép `infra/localman/` vào `/opt/localman/infra`, ghi `/opt/localman/server-public-ip`, cài lệnh `/usr/local/sbin/localman-activate-incoming`).
 3. **mongod-localman.** Trên server, với root (mật khẩu đi qua biến môi trường hoặc stdin, không qua argv):
    ```bash
    bash /opt/localman/infra/setup-mongo-localman.sh < /root/localman-mongo-passwords   # dòng 1 admin, dòng 2 app
@@ -73,7 +73,7 @@ Trên máy deploy: pnpm 11.9, Node ≥ 22.12, ssh tới server qua alias (`SSH_T
    - `nginx -T 2>/dev/null | grep -E 'set_real_ip_from|real_ip_header'` có dải IP Cloudflare và `real_ip_header CF-Connecting-IP` ở cấp `http` (nếu không, mọi người dùng chung rate limit của một IP edge Cloudflare, và `/internal/` từ chối IdP). Nếu thiếu, thêm một lần ở cấp `http` cho cả server (dải IP lấy từ `https://www.cloudflare.com/ips-v4` và `ips-v6`); đây là cấu hình chung với IdP nên báo user trước.
    - SELinux enforcing: `getsebool httpd_can_network_connect` phải `on` (setup-server cảnh báo nếu tắt); `web/` của mọi release mang nhãn `httpd_sys_content_t` (setup-server khai, activate-release `restorecon`).
 7. **Env.** `HOST=127.0.0.1` có sẵn trong mẫu (file cũ thiếu thì `setup-server.sh` thêm vào). Điền `/opt/localman/.env` theo mẫu: `MONGO_URI` (mật khẩu app ở bước 3), `OIDC_CLIENT_SECRET`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `TELEGRAM_BOT_TOKEN`, `OWNER_TELEGRAM_CHAT_ID`, `OWNER_SUBS`, bộ VAPID, `AUDIT_CLIENT_ID`/`AUDIT_CLIENT_SECRET`. Biến thiếu hoặc sai thì API dừng ngay khi khởi động và log tên biến (không in giá trị).
-8. **User deploy cho CI.** Chép `infra/localman/setup-deploy-user.sh` và `activate-incoming.sh` lên server, chạy
+8. **User deploy cho CI.** Chép `infra/localman/setup-deploy-user.sh` và `activate-incoming.sh` (từ checkout, không lấy từ bản upload) lên server, chạy
    `bash infra/localman/setup-deploy-user.sh < localman-deploy.pub` bằng root. Trên GitHub: secret `DEPLOY_HOST`,
    `DEPLOY_PORT`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`, `SERVER_PUBLIC_IP` và environment `production`.
 9. **Telegram.** Bot của Localman chỉ **gửi** tin (API không có route webhook, nên không có `setWebhook` hay `TELEGRAM_WEBHOOK_SECRET`). Owner mở `@localman_hoandat_bot` và bấm Start để bot được phép nhắn; user nhận thông báo cũng phải Start bot (chat id lấy từ IdP). Kiểm token mà không để lộ qua argv:
@@ -91,9 +91,16 @@ Trên máy deploy: pnpm 11.9, Node ≥ 22.12, ssh tới server qua alias (`SSH_T
 [`build-release.sh`](../infra/localman/build-release.sh) (bước 1-3 dưới đây, cộng `infra/localman` đi kèm), upload bằng
 user `localman-deploy` vào `/opt/localman/ci-incoming/<id>` rồi chạy `sudo /usr/local/sbin/localman-activate-incoming <id>`
 ([`activate-incoming.sh`](../infra/localman/activate-incoming.sh): `flock` trên `/run/localman-activate.lock`, kiểm bản
-upload, chép `infra/` của release vào `/opt/localman/infra`, rồi bước 5 dưới đây). Cuối cùng kiểm từ ngoài: trang chủ 200
+upload, dựng conf nginx của release từ bản đã cài, rồi bước 5 dưới đây bằng script đã cài). Cuối cùng kiểm từ ngoài: trang chủ 200
 và `/RELEASE` trả đúng mã release. Quy tắc chung: `docs/deploy-standard.md` của workspace
 `hoandat-app`.
+
+Bản upload **không đổi được máy chủ**: script trong `/opt/localman/infra` (`activate-release.sh`, `switch-release.sh`,
+`setup-server.sh`, `ecosystem.config.cjs`, nguồn conf nginx), `/opt/localman/server-public-ip` và chính lệnh activate
+chỉ cài bằng `deploy.sh --infra-only` (hoặc `deploy.sh`) từ máy dev qua SSH admin; `pnpm install` chạy bằng user
+`localman`, không bao giờ bằng root. Activate chỉ so sánh: `infra/` của bản upload khác bản đang cài thì in cảnh báo
+và vẫn kích hoạt code bằng script đã cài. Lý do: khoá deploy nằm trên GitHub; nếu lộ, bản upload không được là đường
+lên root. Đổi gì trong `infra/localman/` thì sau khi push chạy `deploy.sh --infra-only`, rồi mới deploy.
 
 **Dự phòng khi CI hỏng:**
 
@@ -101,18 +108,18 @@ và `/RELEASE` trả đúng mã release. Quy tắc chung: `docs/deploy-standard.
 SSH_TARGET=<alias> SERVER_PUBLIC_IP=<SERVER_65_IP> [SSH_OPTS="-F ssh_config"] [VITE_FEATURES=...] bash infra/localman/deploy.sh
 ```
 
-Script từ chối cây làm việc có sửa đổi và commit chưa lên `origin/main`, build bằng cùng `build-release.sh`, upload vào
-`ci-incoming`, cài lại `activate-incoming.sh` vào `/usr/local/sbin` rồi chạy đúng bước activate như CI.
+Script từ chối cây làm việc có sửa đổi và commit chưa lên `origin/main`, cài script server như `--infra-only`, build
+bằng cùng `build-release.sh`, upload vào `ci-incoming` rồi chạy đúng bước activate như CI.
 
 Các bước của một lần deploy:
 
 1. Build `@localman/api` và `@localman/web`; cố định `VITE_*` để `.env.local` của dev không lọt vào bản production.
 2. Dựng `package.json` và `pnpm-lock.yaml` runtime: `pnpm --filter @localman/api deploy --prod` cho phiên bản đã khoá theo lockfile của workspace, [`runtime-manifest.mjs`](../infra/localman/runtime-manifest.mjs) bỏ package `@localman/*` (đã bundle), `pnpm install --lockfile-only` tỉa lockfile mà giữ nguyên mọi phiên bản, rồi kiểm lại bằng `--frozen-lockfile`.
 3. Điền vào CSP hash các script inline của `apps/web/dist/*.html` (`index.html`, trang prerender duy nhất, [`csp-hashes.mjs`](../infra/localman/csp-hashes.mjs)).
-4. Upload release (kèm `infra/localman`) vào `ci-incoming/<id>`; `activate-incoming.sh` chuyển nó sang `releases/<id>`.
+4. Upload release (kèm `infra/localman`, chỉ để so) vào `ci-incoming/<id>`; `activate-incoming.sh` thay `nginx/` bằng bản dựng từ nguồn đã cài (hash CSP tính lại trên server) rồi chuyển nó sang `releases/<id>`.
 5. `activate-release.sh` trên server:
    - `setup-server.sh`;
-   - `pnpm install --prod --frozen-lockfile` trong release;
+   - `pnpm install --prod --frozen-lockfile` trong release, bằng user `localman` (HOME tạm, `npx` của `/opt/node22`, `node` là bản sao runtime);
    - mang asset web của release trước sang bằng hard link (asset quá 14 ngày bị bỏ), để tab mở trước khi deploy vẫn tải được chunk cũ;
    - kiểm real-IP;
    - `switch-release.sh`: cài nginx conf của release và `nginx -t`, đổi symlink nguyên tử, reload nginx, `pm2 reload`, đợi `/healthz` của `:4000` và `:4100` báo `"db":"connected"` rồi gọi thử qua nginx;
