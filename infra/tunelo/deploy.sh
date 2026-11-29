@@ -49,9 +49,12 @@ trap 'rm -rf "$STAGE"' EXIT
 echo "== build $RELEASE"
 bash infra/tunelo/build-release.sh "$STAGE/release"
 
-echo "== upload"
-ssh "$VPS_HOST" "mkdir -p $REMOTE_DIR/ci-incoming/$RELEASE" </dev/null
-rsync -rlptz "$STAGE/release/" "$VPS_HOST:$REMOTE_DIR/ci-incoming/$RELEASE/"
+echo "== upload (as tunelo-deploy, like CI)"
+# ci-incoming belongs to the deploy user: root never writes there, where a link placed in advance could redirect it.
+# The build travels on stdin and is unpacked by that user into a directory it creates (mkdir fails on one that
+# already exists).
+COPYFILE_DISABLE=1 tar -C "$STAGE/release" -czf - . | ssh "$VPS_HOST" "cd / && runuser -u tunelo-deploy -- sh -c \
+	'umask 022 && mkdir $REMOTE_DIR/ci-incoming/$RELEASE && tar -xzf - -C $REMOTE_DIR/ci-incoming/$RELEASE'"
 
 echo "== activate (the same step CI runs; it waits for any other activation)"
 ssh "$VPS_HOST" "/usr/local/sbin/tunelo-activate-incoming $RELEASE" </dev/null

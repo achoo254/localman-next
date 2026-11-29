@@ -10,7 +10,8 @@
 #   /usr/local/sbin/tunelo-activate-incoming that `tunelo-deploy` may run through sudo (setup-deploy-user.sh).
 # A release cannot change these: the activation only compares the copies it carries. When the ecosystem changed and a
 # release runs, pm2 recreates `tunelo` from the new file and /health must answer within 20 s; otherwise the previous
-# file comes back, `tunelo` is recreated from it and the script exits 1.
+# file comes back, `tunelo` is recreated from it and the script exits 1 (with no previous file it only exits 1: pm2
+# never runs the copy a release carries).
 set -euo pipefail
 
 dir="${1:?usage: setup-server.sh <dir with activate-incoming.sh and ecosystem.config.cjs>}"
@@ -100,12 +101,10 @@ if [ -f "$ECOSYSTEM.prev" ]; then
 	echo "tunelo is not healthy with the new ecosystem: putting the previous one back" >&2
 	mv -f "$ECOSYSTEM.prev" "$ECOSYSTEM"
 	start_from "$ECOSYSTEM" || true
-elif [ -f "$ROOT/current/ecosystem.config.cjs" ]; then
-	# First setup: the server ran from the release's own file until now; run it that way again so the tunnels
-	# come back, and remove the installed file (the activation refuses to run without one).
-	echo "tunelo is not healthy with the new ecosystem: back to the release's own file, as before this setup" >&2
-	rm -f "$ECOSYSTEM"
-	start_from "$ROOT/current/ecosystem.config.cjs" || true
+else
+	# pm2 runs as root, so it never starts tunelo from a file a release carries: with no previous installed
+	# ecosystem there is nothing to go back to. Fix the ecosystem and run this setup again.
+	echo "tunelo is not healthy with the new ecosystem and no previous installed one exists; fix it and rerun" >&2
 fi
 if healthy; then echo "previous setup is back and healthy" >&2; else echo "previous setup is not healthy either" >&2; fi
 exit 1

@@ -116,11 +116,11 @@ Các bước của một lần deploy:
 1. Build `@localman/api` và `@localman/web`; cố định `VITE_*` để `.env.local` của dev không lọt vào bản production.
 2. Dựng `package.json` và `pnpm-lock.yaml` runtime: `pnpm --filter @localman/api deploy --prod` cho phiên bản đã khoá theo lockfile của workspace, [`runtime-manifest.mjs`](../infra/localman/runtime-manifest.mjs) bỏ package `@localman/*` (đã bundle), `pnpm install --lockfile-only` tỉa lockfile mà giữ nguyên mọi phiên bản, rồi kiểm lại bằng `--frozen-lockfile`.
 3. Điền vào CSP hash các script inline của `apps/web/dist/*.html` (`index.html`, trang prerender duy nhất, [`csp-hashes.mjs`](../infra/localman/csp-hashes.mjs)).
-4. Upload release (kèm `infra/localman`, chỉ để so) vào `ci-incoming/<id>`; `activate-incoming.sh` thay `nginx/` bằng bản dựng từ nguồn đã cài (hash CSP tính lại trên server) rồi chuyển nó sang `releases/<id>`.
+4. Upload release (kèm `infra/localman`, chỉ để so) vào `ci-incoming/<id>` bằng user `localman-deploy` (cả `deploy.sh` dự phòng, qua `runuser`: root không ghi vào `ci-incoming`); `activate-incoming.sh` **chép** bản upload (đọc bằng `localman-deploy`, `tar`) vào thư mục `mktemp -d` chỉ root vào được rồi xoá bản upload, chỉ ghi `web/RELEASE`, `chmod`, so `infra/` trên bản chép, thay `nginx/` bằng bản dựng từ nguồn đã cài (hash CSP tính lại trên server), kiểm mọi thứ thuộc root và không ai khác ghi được, rồi chuyển bản chép sang `releases/<id>`.
 5. `activate-release.sh` trên server:
    - `setup-server.sh`;
-   - `pnpm install --prod --frozen-lockfile` trong release, bằng user `localman` (HOME tạm, `npx` của `/opt/node22`, `node` là bản sao runtime);
-   - mang asset web của release trước sang bằng hard link (asset quá 14 ngày bị bỏ), để tab mở trước khi deploy vẫn tải được chunk cũ;
+   - `pnpm install --prod --frozen-lockfile` bằng user `localman` qua `systemd-run`, trong thư mục scratch của user đó (không phải trong release; `npx` của `/opt/node22`, `node` là bản sao runtime); chỉ `node_modules` được chép về release của root và kiểm (không file đặc biệt, không symlink ra ngoài);
+   - mang asset web của release trước sang bằng hard link (asset quá 14 ngày bị bỏ), để tab mở trước khi deploy vẫn tải được chunk cũ; chỉ khi asset cũ toàn file thường thuộc root, không thì bỏ qua kèm cảnh báo; cả release phải thuộc root và không ai khác ghi được, không thì dừng trước khi đổi;
    - kiểm real-IP;
    - `switch-release.sh`: cài nginx conf của release và `nginx -t`, đổi symlink nguyên tử, reload nginx, `pm2 reload`, đợi `/healthz` của `:4000` và `:4100` báo `"db":"connected"` rồi gọi thử qua nginx;
    - lỗi ở bước nào thì tự trỏ lại release trước (conf nginx, symlink, pm2) và thoát 1;

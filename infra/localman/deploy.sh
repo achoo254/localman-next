@@ -65,10 +65,13 @@ OUT="$STAGE/release"
 echo "== build $RELEASE"
 bash infra/localman/build-release.sh "$OUT"
 
-echo "== upload (files owned by the remote root)"
+echo "== upload (as localman-deploy, like CI)"
+# ci-incoming belongs to the deploy user: root never writes there, where a link placed in advance could redirect it.
+# The build travels on stdin and is unpacked by that user into a directory it creates (mkdir fails on one that
+# already exists).
 # shellcheck disable=SC2029 # The arguments are meant to expand locally.
-$SSH "$SSH_TARGET" "mkdir -p $REMOTE_DIR/ci-incoming/$RELEASE"
-"${RSYNC[@]}" "$OUT/" "$SSH_TARGET:$REMOTE_DIR/ci-incoming/$RELEASE/"
+COPYFILE_DISABLE=1 tar -C "$OUT" -czf - . | $SSH "$SSH_TARGET" "cd / && runuser -u localman-deploy -- sh -c \
+	'umask 022 && mkdir $REMOTE_DIR/ci-incoming/$RELEASE && tar -xzf - -C $REMOTE_DIR/ci-incoming/$RELEASE'"
 
 echo "== activate (the same step CI runs; it waits for any other activation)"
 # shellcheck disable=SC2029 # The arguments are meant to expand locally.

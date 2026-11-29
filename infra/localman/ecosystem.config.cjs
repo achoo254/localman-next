@@ -30,6 +30,8 @@ module.exports = {
 			gid: "localman",
 			exec_mode: "fork",
 			instances: 1,
+			// pm2 runs as root: no git metadata lookups (vizion) in the release directory.
+			vizion: false,
 			autorestart: true,
 			// The API exits on purpose when MongoDB or the env is missing;
 			// back off instead of spinning.

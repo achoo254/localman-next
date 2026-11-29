@@ -63,11 +63,15 @@ trong `/var/www/tunelo`), `pm2 delete tunelo && pm2 start infra/ecosystem.config
 `/var/www/tunelo/ci-incoming/<id>` rồi chạy `sudo /usr/local/sbin/tunelo-activate-incoming <id>`
 ([`activate-incoming.sh`](../../infra/tunelo/activate-incoming.sh)), trước job deploy của Localman. Activate:
 
-- `flock` trên `/run/tunelo-activate.lock`; release thành `/var/www/tunelo/releases/<id>`, symlink `current`; giữ 5 bản.
+- `flock` trên `/run/tunelo-activate.lock`; bản upload được **chép** (đọc bằng `tunelo-deploy`, `tar`) vào thư mục
+  `mktemp -d` chỉ root vào được trong `/var/www/tunelo/staging`, bản upload bị xoá; root chỉ làm việc trên bản chép,
+  bản chép thành `/var/www/tunelo/releases/<id>`, symlink `current`; giữ 5 bản.
 - Release có file y hệt bản đang chạy thì bỏ, không restart: push chỉ đổi Localman không làm rớt tunnel.
-- `pnpm install --prod` **bằng user `tunelo`** (HOME tạm, `npx` của `/opt/node22`; không bao giờ bằng root),
+- `pnpm install --prod` **bằng user `tunelo`** (`systemd-run`, thư mục scratch của `tunelo`, `npx` của `/opt/node22`;
+  không bao giờ bằng root, không lùi về `npm install`); chỉ `node_modules` được chép về bản của root và kiểm (không file
+  đặc biệt, không symlink ra ngoài, mọi thứ thuộc root và không ai khác ghi được),
   `pm2 delete` + `pm2 start /var/www/tunelo/infra/ecosystem.config.cjs` (bản đã cài, không phải bản trong release), đợi
-  `/health` 20 giây; hỏng thì trỏ lại release trước (lần đầu: các file cũ nằm thẳng trong `/var/www/tunelo`) và thoát 1.
+  `/health` 20 giây; hỏng thì trỏ lại release trước (không có release trước thì chỉ thoát) và thoát 1.
 - Process `tunelo` chạy bằng user hệ thống `tunelo` (`uid`/`gid` trong ecosystem), Node là bản sao
   `/var/www/tunelo/runtime/node` của Node nvm của root; `.env` là `root:tunelo` 640.
 
@@ -77,7 +81,9 @@ chỉ cài bằng [`setup-server.sh`](../../infra/tunelo/setup-server.sh) từ m
 `activate-incoming.sh` của bản upload khác bản đang cài thì in cảnh báo và vẫn kích hoạt code. Lý do: khoá deploy nằm
 trên GitHub; nếu lộ, bản upload không được là đường lên root. Đổi hai file đó thì sau khi push chạy `--setup-only`, rồi
 mới deploy. Khi ecosystem đổi và đã có release chạy, `setup-server.sh` dựng lại `tunelo` từ bản mới và đợi `/health`
-20 giây; hỏng thì đặt lại bản cũ (lần đầu: ecosystem trong release, như trước) và thoát 1.
+20 giây; hỏng thì đặt lại bản cũ (không có bản cũ thì chỉ thoát: pm2 chạy bằng root, không bao giờ chạy ecosystem
+nằm trong release) và thoát 1. Upload của `deploy.sh` dự phòng cũng đi bằng `tunelo-deploy` (`runuser`), root không ghi
+vào `ci-incoming`.
 
 Deploy theo thứ tự ở mục trên khi đổi hợp đồng: đợi deploy của repo trước xanh rồi mới deploy repo sau.
 Dựng user deploy (một lần): chạy `deploy.sh --setup-only` như trên, chép `infra/tunelo/setup-deploy-user.sh` và

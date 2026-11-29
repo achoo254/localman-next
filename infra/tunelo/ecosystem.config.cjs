@@ -23,6 +23,8 @@ module.exports = {
 			gid: "tunelo",
 			instances: 1,
 			exec_mode: "fork",
+			// pm2 runs as root: no git metadata lookups (vizion) in the release directory.
+			vizion: false,
 			autorestart: true,
 			max_memory_restart: "500M",
 			kill_timeout: 5000,

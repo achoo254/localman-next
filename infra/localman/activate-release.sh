@@ -5,7 +5,9 @@
 # 1. setup-server.sh (idempotent: user, dirs, Node runtime, cron, logrotate);
 # 2. runtime dependencies from the shipped lockfile (--frozen-lockfile),
 #    installed as the user `localman`, never as root (install scripts of a
-#    dependency must not run as root), then the release's tenant indexes built while the current release
+#    dependency must not run as root), in a scratch directory of that user
+#    through systemd-run; only node_modules comes back, copied into the
+#    root-owned release and checked (no special files, no link out of it), then the release's tenant indexes built while the current release
 #    still serves (create-tenant-indexes.mjs: builds every index;
 #    idempotent), so the new process
 #    starts within switch-release.sh's 30 seconds;
@@ -28,6 +30,18 @@ PNPM_VERSION=11.9.0
 
 die() { echo "activate-release: $*" >&2; exit 1; }
 
+# True when every symbolic link under $1 resolves to a path inside $1 (pnpm links packages within node_modules).
+links_stay_inside() {
+	local dir resolved
+	dir="$(realpath -e -- "$1")" || return 1
+	resolved="$(find "$dir" -type l -print0 | xargs -0 -r realpath -zm -- | tr '\0' '\n')" || return 1
+	awk -v d="$dir" '$0 != "" && index($0, d "/") != 1 && $0 != d { bad = 1 } END { exit bad }' <<<"$resolved"
+}
+# True when everything under $1 is root's and writable by root only (a link has no mode of its own).
+root_only() {
+	[ -z "$(find "$1" \( ! -user root -o ! -group root -o \( ! -type l -perm /022 \) \) -print -quit)" ]
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root"
 id="${1:?usage: activate-release.sh <release-id>}"
 [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad release id"
@@ -46,21 +60,35 @@ if [ -L "$APP_DIR/current" ]; then previous="$(basename "$(readlink "$APP_DIR/cu
 [ "$previous" != "$id" ] || die "$id is already the current release"
 
 echo "== runtime dependencies (as $APP_USER, never as root)"
-# Install scripts of the dependencies run as the app user, which runs this code anyway, in a throwaway home. `node` is
-# the app's runtime copy (the Node the API runs on); npx comes from /opt/node22, which every user can read (root's
-# nvm tree cannot be).
+# Install scripts of the dependencies run as the app user, which runs this code anyway, in a scratch directory of that
+# user (never in the release, which stays root's). `node` is the app's runtime copy (the Node the API runs on); npx
+# comes from /opt/node22, which every user can read (root's nvm tree cannot be). systemd-run puts the install in its
+# own unit: every process it leaves behind is killed when it ends, and it gets a private /tmp.
 [ -x "$SHARED_NODE_BIN/npx" ] || die "no $SHARED_NODE_BIN/npx to install the dependencies with"
-chown -R "$APP_USER:$APP_USER" "$new/api"
-install_home="$(mktemp -d)"
-chown "$APP_USER:$APP_USER" "$install_home"
-runuser -u "$APP_USER" -- env HOME="$install_home" npm_config_cache="$install_home/npm" \
-	PATH="$APP_DIR/runtime:$SHARED_NODE_BIN:/usr/bin:/bin" \
-	sh -c "cd '$new/api' && npx --yes pnpm@$PNPM_VERSION install --prod --frozen-lockfile --reporter=silent" ||
-	{ rm -rf "$install_home"; die "installing the runtime dependencies failed; current release unchanged"; }
-rm -rf "$install_home"
-chown -R root:root "$new/api"
-find "$new/api" -type d -exec chmod 755 {} +
-find "$new/api" -type f -exec chmod go-w,a+r {} +
+rm -rf "${new:?}/api/node_modules"
+scratch="$(mktemp -d "$APP_DIR/.install.XXXXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+chown "$APP_USER:$APP_USER" "$scratch"
+runuser -u "$APP_USER" -- mkdir "$scratch/api" "$scratch/home"
+tar -C "$new/api" -cf - . | runuser -u "$APP_USER" -- tar -C "$scratch/api" -xf - ||
+	die "copying the API to $APP_USER's scratch directory failed; current release unchanged"
+systemd-run --quiet --wait --pipe --collect --uid="$APP_USER" --gid="$APP_USER" -p PrivateTmp=yes \
+	--working-directory="$scratch/api" -E HOME="$scratch/home" -E npm_config_cache="$scratch/home/npm" \
+	-E PATH="$APP_DIR/runtime:$SHARED_NODE_BIN:/usr/bin:/bin" \
+	-- "$SHARED_NODE_BIN/npx" --yes "pnpm@$PNPM_VERSION" install --prod --frozen-lockfile --reporter=silent </dev/null ||
+	die "installing the runtime dependencies failed; current release unchanged"
+# Only node_modules comes back, read with the app user's rights and extracted by root into its own tree (GNU tar
+# creates a link that points outside only after the last member, so no member is written through one).
+runuser -u "$APP_USER" -- tar -C "$scratch/api" -cf - node_modules |
+	tar -C "$new/api" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir node_modules ||
+	die "copying node_modules back failed; current release unchanged"
+rm -rf "$scratch"
+trap - EXIT
+[ -d "$new/api/node_modules" ] && [ ! -L "$new/api/node_modules" ] || die "the install left no node_modules"
+[ -z "$(find "$new/api/node_modules" ! -type f ! -type d ! -type l -print -quit)" ] ||
+	die "node_modules holds special files; current release unchanged"
+links_stay_inside "$new/api/node_modules" || die "node_modules holds a link out of itself; current release unchanged"
+chmod -R u=rwX,go=rX "$new/api/node_modules"
 
 echo "== tenant indexes"
 (cd "$new/api" && runuser -u localman -- "$APP_DIR/runtime/node" \
@@ -68,15 +96,23 @@ echo "== tenant indexes"
 	die "building the tenant indexes failed; current release unchanged"
 
 echo "== web assets"
-if [ -n "$previous" ] && [ -d "$RELEASES/$previous/web/assets" ]; then
-	# Hard links (--link-dest on the source itself), never overwriting this
-	# build's files of the same name; portable across coreutils versions,
-	# unlike `cp --no-clobber`.
-	prev_assets="$RELEASES/$previous/web/assets/"
-	rsync -a --ignore-existing --link-dest="$prev_assets" "$prev_assets" "$new/web/assets/"
-	find "$new/web/assets" -type f -mtime +"$ASSET_DAYS" -delete
+prev_assets="$RELEASES/$previous/web/assets"
+if [ -n "$previous" ] && [ -d "$prev_assets" ] && [ ! -L "$prev_assets" ]; then
+	# Only from a previous release that is plain root-owned files: a hard link to anything else would bring a file
+	# someone else can change into this release.
+	if [ -n "$(find "$prev_assets" ! -type f ! -type d -print -quit)" ] || ! root_only "$prev_assets"; then
+		echo "warning: $prev_assets is not plain root-owned files; its assets are not carried forward" >&2
+	else
+		# Hard links (--link-dest on the source itself), never overwriting this
+		# build's files of the same name; portable across coreutils versions,
+		# unlike `cp --no-clobber`.
+		rsync -a --ignore-existing --link-dest="$prev_assets/" "$prev_assets/" "$new/web/assets/"
+		find "$new/web/assets" -type f -mtime +"$ASSET_DAYS" -delete
+	fi
 fi
 if command -v restorecon >/dev/null; then restorecon -R "$new/web"; fi
+# Nothing goes live that is not root's and closed to others.
+root_only "$new" || die "$new is not root-owned and closed to others; current release unchanged"
 
 # The proxied host needs the Cloudflare real-IP rules at http level (shared
 # with auth.hoandat.com, not repeated by Localman); without them every
