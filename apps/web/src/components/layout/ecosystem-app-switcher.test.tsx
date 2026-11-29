@@ -96,6 +96,7 @@ describe("EcosystemAppSwitcher", () => {
 		expect(links.map((link) => link.getAttribute("href"))).toEqual([
 			SUGGESTED_HREF,
 			`https://chat.hoandat.com/?${UTM}`,
+			`https://hanhtrinh.hoandat.com/?${UTM}`,
 			`https://tieude.hoandat.com/?${UTM}`,
 			`https://scribe.hoandat.com/?${UTM}`,
 			`https://tunnel.hoandat.com/?${UTM}`,
@@ -122,6 +123,7 @@ describe("EcosystemAppSwitcher", () => {
 		).toEqual([
 			"webnhanh.acme.example",
 			"chat.acme.example",
+			"hanhtrinh.acme.example",
 			"tieude.acme.example",
 			"scribe.acme.example",
 			"tunnel.acme.example",
