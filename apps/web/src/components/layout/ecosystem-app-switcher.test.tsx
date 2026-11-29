@@ -43,7 +43,7 @@ vi.mock("../../lib/tenant-info", async (importOriginal) => {
 const UTM = "utm_source=localman&utm_medium=app_switcher";
 /** Web Nhanh is the app suggested to Localman's users (cross-sell). */
 const SUGGESTED_HREF =
-	"https://webnhanh.hoandat.com/?utm_source=cross_sell&utm_medium=app_switcher&utm_campaign=localman";
+	"https://kb.hoandat.com/?utm_source=cross_sell&utm_medium=app_switcher&utm_campaign=localman";
 
 function renderSwitcher(locale: "en" | "vi" = "en") {
 	const value = {
@@ -94,7 +94,6 @@ describe("EcosystemAppSwitcher", () => {
 		const panel = await openPanel();
 		const links = within(panel).getAllByRole("link");
 		expect(links.map((link) => link.getAttribute("href"))).toEqual([
-			SUGGESTED_HREF,
 			`https://chat.hoandat.com/?${UTM}`,
 			`https://hanhtrinh.hoandat.com/?${UTM}`,
 			`https://tieude.hoandat.com/?${UTM}`,
@@ -103,7 +102,7 @@ describe("EcosystemAppSwitcher", () => {
 			`https://tuvi.hoandat.com/?${UTM}`,
 			`https://clip.hoandat.com/?${UTM}`,
 			`https://chuanho.hoandat.com/?${UTM}`,
-			`https://kb.hoandat.com/?${UTM}`,
+			SUGGESTED_HREF,
 			`https://auth.hoandat.com/account?${UTM}`,
 		]);
 		expect(within(panel).getByText("Suggested")).toBeVisible();
@@ -121,7 +120,6 @@ describe("EcosystemAppSwitcher", () => {
 				.getAllByRole("link")
 				.map((link) => new URL(link.getAttribute("href") ?? "").host),
 		).toEqual([
-			"webnhanh.acme.example",
 			"chat.acme.example",
 			"hanhtrinh.acme.example",
 			"tieude.acme.example",
@@ -168,7 +166,7 @@ describe("EcosystemAppSwitcher", () => {
 		const panel = await openPanel();
 		await userEvent.click(within(panel).getAllByRole("link")[0] as Element);
 		expect(open).toHaveBeenCalledWith(
-			SUGGESTED_HREF,
+			`https://chat.hoandat.com/?${UTM}`,
 			"_blank",
 			"noopener,noreferrer",
 		);
