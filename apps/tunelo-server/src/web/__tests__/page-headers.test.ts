@@ -82,6 +82,26 @@ describe("headers and assets", () => {
 		}
 	});
 
+	test("serves the support card's stylesheet from the package, nothing else of it", async () => {
+		const res = await harness.request("/assets/support-card/support-card.css");
+		expect(res.status).toBe(200);
+		expect(res.headers["content-type"]).toMatch(/text\/css/);
+		expect(res.body).toBe(
+			readFileSync(
+				createRequire(import.meta.url).resolve(
+					"@achoo254/support-card/support-card.css",
+				),
+				"utf8",
+			),
+		);
+		for (const other of [
+			"/assets/support-card/index.js",
+			"/assets/support-card/package.json",
+		]) {
+			expect((await harness.request(other)).status, other).toBe(404);
+		}
+	});
+
 	test("serves the brand mark the layout shows", async () => {
 		expect((await page()).body).toContain(`src="${BRAND_MARK_PATH}"`);
 		const res = await harness.request(BRAND_MARK_PATH);

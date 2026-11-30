@@ -64,8 +64,9 @@ describe("landing at / by session", () => {
 			bar.getByRole("button", { name: "Minh Anh · Account" }),
 		).toBeVisible();
 		expect(bar.queryByRole("link", { name: SIGN_UP })).toBeNull();
-		// The sign-in card gives way to the product preview.
+		// The sign-in card gives way to the product preview; no support card.
 		expect(document.querySelector('[data-id="sign-in-card"]')).toBeNull();
+		expect(screen.queryByRole("link", { name: "Buy a coffee" })).toBeNull();
 		expect(byDataId("landing-hero-preview")).toBeInTheDocument();
 		expect(router.state.location.pathname).toBe("/");
 	});
@@ -86,6 +87,10 @@ describe("landing at / by session", () => {
 		expect(
 			screen.queryByRole("link", { name: /Get started|Start free/ }),
 		).toBeNull();
+		expect(screen.getByRole("link", { name: "Buy a coffee" })).toHaveAttribute(
+			"href",
+			"https://hoandat.com/ung-ho?utm_source=localman&utm_medium=support_card&lang=en",
+		);
 	});
 
 	it("paints the visitor's landing at once while the session loads", async () => {

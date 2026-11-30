@@ -1,7 +1,11 @@
+import "@achoo254/support-card/support-card.css";
+import { SupportCard } from "@achoo254/support-card";
 import { Suspense, lazy } from "react";
 import { useFeatures } from "../../config/features";
-import { useT } from "../../i18n/i18n-context";
+import { useCurrentUser } from "../../features/auth/use-current-user";
+import { useI18n } from "../../i18n/i18n-context";
 import { useDocumentTitle } from "../../lib/use-document-title";
+import { isNativeBuild } from "../../platform/native/native-build";
 import { DataModelingDemo } from "./data-modeling-demo";
 import { HeroSection } from "./hero-section";
 import { MoreFeaturesSection } from "./more-features-section";
@@ -28,10 +32,14 @@ const VnFakeDataTeaser = lazy(async () => ({
  * staying in the browser), schema, relations, "And more" and the fake data
  * tool link (flagged). Header and footer come from `AppLayout`. The tab title follows the hero message; `index.html`
  * carries the English one statically for crawlers (checked by a test).
+ * A guest also gets the ecosystem's support card above the footer, like the
+ * sign-in card (so the prerendered page has it); a signed-in visitor and the
+ * iOS/Android shell, whose stores do not allow an outside payment link, do not.
  */
 export function LandingPage() {
 	const flags = useFeatures();
-	const t = useT();
+	const { locale, t } = useI18n();
+	const guest = useCurrentUser().status !== "authenticated";
 	useDocumentTitle(
 		t(
 			flags.apiClient
@@ -64,6 +72,9 @@ export function LandingPage() {
 				<Suspense fallback={null}>
 					<VnFakeDataTeaser />
 				</Suspense>
+			) : null}
+			{guest && !isNativeBuild ? (
+				<SupportCard app="localman" locale={locale} className="mb-16" />
 			) : null}
 		</>
 	);

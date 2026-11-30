@@ -99,6 +99,17 @@ console.log(
 	"Copied @achoo254/app-shell assets to dist/tunelo-server/static/app-shell",
 );
 
+// The support card's stylesheet, served at /assets/support-card.
+const supportCardOut = resolve(distDir, "static/support-card");
+mkdirSync(supportCardOut, { recursive: true });
+copyFileSync(
+	serverRequire.resolve("@achoo254/support-card/support-card.css"),
+	resolve(supportCardOut, "support-card.css"),
+);
+console.log(
+	"Copied @achoo254/support-card stylesheet to dist/tunelo-server/static/support-card",
+);
+
 console.log(
 	"Build complete: dist/tunelo-server/server.mjs + package.json + static/",
 );

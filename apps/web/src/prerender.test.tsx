@@ -71,6 +71,11 @@ describe("landing prerender", () => {
 		}
 		expect(html).not.toContain('data-id="landing-live-sync"');
 		expect(html).not.toContain("Loading");
+		// The guest's support card, a plain link readable before the app loads.
+		expect(html).toContain('class="sn-support-card mb-16"');
+		expect(html).toContain(
+			'href="https://hoandat.com/ung-ho?utm_source=localman&amp;utm_medium=support_card&amp;lang=en"',
+		);
 	});
 
 	it("hydrates without a mismatch or console error", async () => {

@@ -9,7 +9,10 @@ import type pino from "pino";
 import {
 	APP_SHELL_FILES,
 	APP_SHELL_PATH,
+	SUPPORT_CARD_FILE,
+	SUPPORT_CARD_PATH,
 	findAppShellDir,
+	findSupportCardDir,
 } from "./app-shell-assets.js";
 import { createAuthRouter } from "./auth-routes.js";
 import { describeError } from "./oidc-errors.js";
@@ -72,6 +75,10 @@ export function createWebConsole(options: WebContextOptions): Router {
 	const appShellFiles: ReadonlySet<string> = new Set(
 		APP_SHELL_FILES.map((name) => `/${name}`),
 	);
+	const supportCardDir = findSupportCardDir(staticDir);
+	if (!supportCardDir) {
+		options.logger.error("Support card stylesheet not found; card unstyled");
+	}
 
 	const router = Router();
 	router.use((req, _res, next) => {
@@ -85,6 +92,16 @@ export function createWebConsole(options: WebContextOptions): Router {
 		const serve = express.static(appShellDir, { index: false, maxAge: "1h" });
 		router.use(APP_SHELL_PATH, (req, res, next) => {
 			if (appShellFiles.has(req.path)) serve(req, res, next);
+			else next();
+		});
+	}
+	if (supportCardDir) {
+		const serve = express.static(supportCardDir, {
+			index: false,
+			maxAge: "1h",
+		});
+		router.use(SUPPORT_CARD_PATH, (req, res, next) => {
+			if (req.path === `/${SUPPORT_CARD_FILE}`) serve(req, res, next);
 			else next();
 		});
 	}

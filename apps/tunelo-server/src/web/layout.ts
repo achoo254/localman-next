@@ -34,6 +34,8 @@ export interface LayoutOptions {
 	readonly account: SignedInChrome | null;
 	/** One-off message (a failed sign-in, an expired form). */
 	readonly notice: string | null;
+	/** Stylesheets of this page only, after the console's own CSS. */
+	readonly stylesheets?: readonly string[];
 }
 
 /** The Tunelo mark, AI-drawn (static/img); decorative, the name follows it. */
@@ -137,6 +139,7 @@ ${BRAND_ICON_LINKS}
 <link rel="stylesheet" href="${APP_SHELL_PATH}/tokens.css">
 <link rel="stylesheet" href="${APP_SHELL_PATH}/app-shell.css">
 <link rel="stylesheet" href="/assets/css/web.css">
+${(options.stylesheets ?? []).map((href) => html`<link rel="stylesheet" href="${href}">`)}
 </head>
 <body>
 ${shell}

@@ -17,17 +17,51 @@ export const APP_SHELL_FILES = [
 export const APP_SHELL_PATH = "/assets/app-shell";
 
 /**
- * Where those files are: `static/app-shell` next to the bundle, where
- * scripts/tunelo/build-server.ts copies them (the package is bundled, not
- * installed on the server), else the installed package (running from src/).
+ * The stylesheet of @achoo254/support-card, served under
+ * /assets/support-card for the support card of the signed-out home page.
  */
-export function findAppShellDir(staticDir: string | null): string | null {
-	const copied = staticDir ? join(staticDir, "app-shell") : null;
-	if (copied && existsSync(join(copied, APP_SHELL_FILES[0]))) return copied;
+export const SUPPORT_CARD_FILE = "support-card.css";
+
+export const SUPPORT_CARD_PATH = "/assets/support-card";
+
+/**
+ * Where a shared package's served files are: `static/<copied>` next to the
+ * bundle, where scripts/tunelo/build-server.ts copies them, else the
+ * installed package (running from src/). `file` is one of those files, as
+ * the package exports it.
+ */
+function findPackageAssetDir(
+	staticDir: string | null,
+	copied: string,
+	pkg: string,
+	file: string,
+): string | null {
+	const copiedDir = staticDir ? join(staticDir, copied) : null;
+	if (copiedDir && existsSync(join(copiedDir, file))) return copiedDir;
 	try {
 		const require = createRequire(import.meta.url);
-		return dirname(require.resolve("@achoo254/app-shell/app-shell-enhance.js"));
+		return dirname(require.resolve(`${pkg}/${file}`));
 	} catch {
 		return null;
 	}
+}
+
+/** Where the files of @achoo254/app-shell are (`static/app-shell` when built). */
+export function findAppShellDir(staticDir: string | null): string | null {
+	return findPackageAssetDir(
+		staticDir,
+		"app-shell",
+		"@achoo254/app-shell",
+		"app-shell-enhance.js",
+	);
+}
+
+/** Where support-card.css is (`static/support-card` when built). */
+export function findSupportCardDir(staticDir: string | null): string | null {
+	return findPackageAssetDir(
+		staticDir,
+		"support-card",
+		"@achoo254/support-card",
+		SUPPORT_CARD_FILE,
+	);
 }

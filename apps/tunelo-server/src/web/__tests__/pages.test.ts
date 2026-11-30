@@ -107,6 +107,9 @@ describe("signed-in tunnel list", () => {
 		expect(res.body).toContain("<dd>3000</dd>");
 		expect(res.body).toContain("<dd>On</dd>");
 		expect(res.body).toContain(`href="${harness.config.issuer}/account"`);
+		// The support card is for signed-out visitors only.
+		expect(res.body).not.toContain("sn-support-card");
+		expect(res.body).not.toContain("/assets/support-card/");
 	});
 
 	test("empty state explains CLI 1.6.x anonymous tunnels and tunelo login", async () => {
@@ -158,6 +161,20 @@ describe("signed-out home", () => {
 			expect(res.body).toContain(command);
 		}
 		expect(res.body).not.toContain("alice-web");
+	});
+
+	test("the support card after the sign-in card, in the page's language, with its stylesheet", async () => {
+		const res = await harness.request("/", {
+			headers: { cookie: "hd_lang=vi" },
+		});
+		expect(res.body).toContain(
+			'<link rel="stylesheet" href="/assets/support-card/support-card.css">',
+		);
+		const card = res.body.indexOf('<aside class="sn-support-card" lang="vi">');
+		expect(card).toBeGreaterThan(res.body.indexOf('data-id="sign-in-cta"'));
+		expect(res.body).toContain(
+			'href="https://hoandat.com/ung-ho?utm_source=tunelo&amp;utm_medium=support_card&amp;lang=vi"',
+		);
 	});
 
 	test("language from Accept-Language, then the switcher's cookie", async () => {
