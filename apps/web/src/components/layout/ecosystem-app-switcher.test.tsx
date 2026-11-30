@@ -99,15 +99,11 @@ describe("EcosystemAppSwitcher", () => {
 			`https://tieude.hoandat.com/?${UTM}`,
 			`https://scribe.hoandat.com/?${UTM}`,
 			`https://tunnel.hoandat.com/?${UTM}`,
-			`https://tuvi.hoandat.com/?${UTM}`,
-			`https://clip.hoandat.com/?${UTM}`,
-			`https://chuanho.hoandat.com/?${UTM}`,
 			SUGGESTED_HREF,
 			`https://auth.hoandat.com/account?${UTM}`,
 		]);
 		expect(within(panel).getByText("Suggested")).toBeVisible();
 		expect(within(panel).getByText("Tools")).toBeVisible();
-		expect(within(panel).getByText("Entertainment")).toBeVisible();
 		expect(within(panel).getByText("Learning")).toBeVisible();
 	});
 
@@ -125,9 +121,6 @@ describe("EcosystemAppSwitcher", () => {
 			"tieude.acme.example",
 			"scribe.acme.example",
 			"tunnel.acme.example",
-			"tuvi.acme.example",
-			"clip.acme.example",
-			"chuanho.acme.example",
 			"kb.acme.example",
 			"auth.acme.example",
 		]);
