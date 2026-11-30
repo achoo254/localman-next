@@ -13,7 +13,7 @@ import {
 
 /** Same command as `TUNELO_INSTALL_COMMAND` of `@tunelo/shared` (web stays outside the Tunelo boundary). */
 export const TUNELO_INSTALL =
-	"npm install -g https://github.com/achoo254/localman-next/releases/latest/download/tunelo.tgz";
+	"curl -fsSL https://chat.hoandat.com/agent/install.sh | sh";
 
 /**
  * Sign-in for the Tunelo of `tunnelDomain`. The CLI's default server is

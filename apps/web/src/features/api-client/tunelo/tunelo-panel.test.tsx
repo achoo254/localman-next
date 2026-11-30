@@ -56,7 +56,7 @@ describe("TuneloPanel", () => {
 		).toBeVisible();
 		expect(
 			screen.getByText(
-				"npm install -g https://github.com/achoo254/localman-next/releases/latest/download/tunelo.tgz",
+				"curl -fsSL https://chat.hoandat.com/agent/install.sh | sh",
 			),
 		).toBeVisible();
 		expect(screen.getByText("tunelo login")).toBeVisible();
