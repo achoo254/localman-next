@@ -38,7 +38,8 @@ if ! id "$APP_USER" >/dev/null 2>&1; then
 		--shell "$(command -v nologin || echo /sbin/nologin)" "$APP_USER"
 	echo "created system user $APP_USER"
 fi
-install -d -m 755 -o root -g root "$ROOT/infra" "$ROOT/runtime"
+[ ! -L "$ROOT" ] || die "$ROOT is a symlink"
+install -d -m 755 -o root -g root "$ROOT" "$ROOT/infra" "$ROOT/runtime"
 
 # Node runtime for the `tunelo` user; replaced atomically when root's default nvm Node changes (a running process
 # keeps the old inode).

@@ -9,6 +9,10 @@
 # /opt/localman/infra/nginx, never from the upload) and keep the old one if
 # `nginx -t` fails; flip the symlink
 # atomically; reload nginx; reload (or recreate) the API; health checks.
+# Before any file of the release is used, the whole release (and the
+# directories above it) must be root's, writable by root only and free of
+# setuid/setgid bits, or the switch is refused: an old release may be switched
+# to by hand, and root installs its nginx files.
 # Exit 1 when any step fails; the caller decides whether to switch back.
 set -euo pipefail
 
@@ -23,6 +27,11 @@ die() { echo "switch-release: $*" >&2; exit 1; }
 id="${1:?usage: switch-release.sh <release-id>}"
 [[ "$id" =~ ^[A-Za-z0-9._-]+$ ]] || die "bad release id"
 target="$RELEASES/$id"
+[ -d "$target" ] && [ ! -L "$target" ] || die "$target is not a release directory"
+# A link has no mode of its own; node_modules links were checked to stay inside it when the release was activated.
+[ -z "$(find "$APP_DIR" "$RELEASES" -maxdepth 0 \( ! -user root -o -perm /022 \) -print -quit)" ] &&
+	[ -z "$(find "$target" \( ! -user root -o \( ! -type l -perm /022 \) -o -perm /6000 \) -print -quit)" ] ||
+	die "$target is not root-owned and closed to others; refusing to use it"
 [ -f "$target/api/main.mjs" ] && [ -d "$target/api/node_modules" ] ||
 	die "$target is not an installed release"
 [ -f "$target/web/index.html" ] || die "$target/web has no index.html"
@@ -36,9 +45,10 @@ installs=("localman-http.conf:/etc/nginx/conf.d" "localman.hoandat.com.conf:/etc
 if [ -f "$target/nginx/localman-app.inc" ]; then
 	installs+=("localman-app.inc:/etc/nginx/localman")
 fi
-# Every source first: nothing is swapped when one is missing.
+# Every source first: nothing is swapped when one is missing or is not a plain file.
 for entry in "${installs[@]}"; do
-	[ -s "$target/nginx/${entry%%:*}" ] || die "missing $target/nginx/${entry%%:*}"
+	src="$target/nginx/${entry%%:*}"
+	[ -s "$src" ] && [ -f "$src" ] && [ ! -L "$src" ] || die "missing or not a plain file: $src"
 done
 mkdir -p /etc/nginx/localman
 changed=()

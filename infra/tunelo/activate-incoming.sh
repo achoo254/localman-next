@@ -7,8 +7,10 @@
 # under /var/www/tunelo/staging and the upload itself removed; the copy is rejected if it holds links or special files
 # or misses a part, and only the copy is ever changed, compared or activated. A release whose files equal the running
 # one is dropped without a restart, so a push that only changes Localman does not drop every tunnel. Otherwise:
-# production dependencies are installed as the user `tunelo` (never as root) in a scratch directory of that user, and
-# only node_modules comes back into the root-owned copy, checked (no special files, no link out of it); the copy
+# production dependencies are installed as the user `tunelo` (never as root) in a scratch directory of that user, from
+# the shipped pnpm-lock.yaml (--frozen-lockfile) when the release carries one, and only node_modules comes back: root
+# extracts it into an empty directory of its own, checks it (a real directory, no special files, no hard links, no
+# symbolic link out of it) and moves it alone into the root-owned copy; the copy
 # becomes releases/<id>, `current` points to it, pm2 recreates `tunelo` from the installed
 # /var/www/tunelo/infra/ecosystem.config.cjs (it runs as `tunelo`), and /health must answer within 20 s; on failure the
 # previous release comes back. /var/www/tunelo/.env stays outside the releases. Keeps the 5 newest releases.
@@ -27,6 +29,10 @@ ECOSYSTEM="$ROOT/infra/ecosystem.config.cjs"
 SHARED_NODE_BIN=/opt/node22/bin
 PNPM_VERSION=11.9.0
 SETUP_HINT="run infra/tunelo/deploy.sh --setup-only from an admin machine"
+# The upload and node_modules are each read as one tar stream: larger or slower than this and the release is refused.
+MAX_STREAM_BYTES=$((2 * 1024 * 1024 * 1024))
+COPY_TIMEOUT=600
+INSTALL_TIMEOUT=900
 ID="${1:?usage: tunelo-activate-incoming <release-id>}"
 [[ "$ID" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}$ ]] || { echo "bad release id" >&2; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
@@ -34,6 +40,11 @@ ID="${1:?usage: tunelo-activate-incoming <release-id>}"
 # One activation at a time: a CI deploy and a manual release from a dev machine may meet.
 exec 9>/run/tunelo-activate.lock
 flock -w 600 9 || { echo "another activation still holds /run/tunelo-activate.lock" >&2; exit 1; }
+
+# Every path root works under starts at a directory only root can change.
+[ -d "$ROOT" ] && [ ! -L "$ROOT" ] || { echo "$ROOT is not a directory: $SETUP_HINT" >&2; exit 1; }
+chown root:root "$ROOT"
+chmod 755 "$ROOT"
 
 # sudo keeps only the secure path; pm2 lives in /usr/local/bin.
 export PATH="/usr/local/bin:$PATH"
@@ -52,36 +63,44 @@ DST="$ROOT/releases/$ID"
 
 # The upload is copied, never moved: a process of the deploy user could keep a working directory or an open
 # directory inside a moved tree and swap a file for a symlink while root works on it. Its tar reads the upload with
-# that user's rights; root only extracts into a directory of its own that nobody else can enter (GNU tar creates a
-# link that points outside only after the last member, so no member is written through one).
+# that user's rights (hard links stored as plain files); root only extracts, at most MAX_STREAM_BYTES within
+# COPY_TIMEOUT, into a directory of its own that nobody else can enter. GNU tar creates a symlink whose target is
+# absolute or climbs with '..' only after the last member, so no member is written through one; but the links it
+# creates (symbolic, or hard links made through such a symlink) may still point outside the copy, so any link is
+# refused before root changes a mode or reads a file of the copy.
 install -d -m 700 -o root -g root "$STAGE"
 NEW="$(mktemp -d "$STAGE/$ID.XXXXXXXX")"
 scratch=""
+modules_in=""
 cleanup() {
 	rm -rf "$NEW"
 	if [ -n "$scratch" ]; then rm -rf "$scratch"; fi
+	if [ -n "$modules_in" ]; then rm -rf "$modules_in"; fi
 }
 trap cleanup EXIT
 reject() {
 	echo "incoming release $ID $1" >&2
 	exit 2
 }
-if ! runuser -u "$DEPLOY_USER" -- tar -C "$SRC" -cf - . 9>&- |
-	tar -C "$NEW" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir; then
+if ! timeout -k 10 "$COPY_TIMEOUT" runuser -u "$DEPLOY_USER" -- tar -C "$SRC" --hard-dereference -cf - . 9>&- |
+	head -c "$MAX_STREAM_BYTES" |
+	timeout -k 10 "$COPY_TIMEOUT" tar -C "$NEW" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir; then
 	rm -rf -- "$SRC"
-	reject "could not be copied"
+	reject "could not be copied (tar failed, or over $MAX_STREAM_BYTES bytes or ${COPY_TIMEOUT}s)"
 fi
 rm -rf -- "$SRC"
-[ -z "$(find "$NEW" ! -type f ! -type d -print -quit)" ] || reject "has links or special files"
+[ -z "$(find "$NEW" \( \( ! -type f ! -type d \) -o \( ! -type d -links +1 \) \) -print -quit)" ] ||
+	reject "has links or special files"
 for part in server.mjs package.json static; do
 	[ -e "$NEW/$part" ] || reject "has no $part"
 done
 # Dependencies come only from the install below.
 rm -rf "${NEW:?}/node_modules"
-chmod -R u=rwX,go=rX "$NEW"
+chmod -R u=rwX,go=rX,ug-s "$NEW"
 
-# Same files as the running release: nothing to restart.
-digest() { (cd "$1" && find . -type f ! -path './node_modules/*' ! -name pnpm-lock.yaml ! -name package-lock.json ! -name pnpm-workspace.yaml -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+# Same files as the running release: nothing to restart. A shipped pnpm-lock.yaml counts (it pins what gets
+# installed); pnpm-workspace.yaml is this script's own and written below.
+digest() { (cd "$1" && find . -type f ! -path './node_modules/*' ! -name package-lock.json ! -name pnpm-workspace.yaml -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
 prev="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
 if [ -n "$prev" ] && [ -d "$prev" ] && [ "$(digest "$prev")" = "$(digest "$NEW")" ]; then
 	echo "release $ID has the same files as $(basename "$prev"): nothing to activate"
@@ -108,35 +127,52 @@ echo "== production dependencies (as $APP_USER, never as root)"
 # allowed: bcrypt (native) is the one the server needs. The list is this script's, written into root's copy only.
 printf 'allowBuilds:\n  bcrypt: true\n' >"$NEW/pnpm-workspace.yaml"
 chmod 644 "$NEW/pnpm-workspace.yaml"
+# Versions come from the shipped lockfile when there is one; without it pnpm resolves them at install time.
+if [ -s "$NEW/pnpm-lock.yaml" ]; then
+	lockfile_mode=--frozen-lockfile
+else
+	lockfile_mode=--no-frozen-lockfile
+	echo "warning: release $ID ships no pnpm-lock.yaml: dependency versions are resolved at install time, not pinned" >&2
+fi
 scratch="$(mktemp -d "$ROOT/.install.XXXXXXXX")"
 chown "$APP_USER:$APP_USER" "$scratch"
 runuser -u "$APP_USER" -- mkdir "$scratch/app" "$scratch/home" 9>&-
 tar -C "$NEW" -cf - . | runuser -u "$APP_USER" -- tar -C "$scratch/app" -xf - 9>&- ||
 	reject "could not be copied to the scratch directory of $APP_USER"
 systemd-run --quiet --wait --pipe --collect --uid="$APP_USER" --gid="$APP_USER" -p PrivateTmp=yes \
-	--working-directory="$scratch/app" -E CI=true -E HOME="$scratch/home" -E npm_config_cache="$scratch/home/npm" \
+	-p RuntimeMaxSec="$INSTALL_TIMEOUT" --working-directory="$scratch/app" -E CI=true -E HOME="$scratch/home" -E npm_config_cache="$scratch/home/npm" \
 	-E PATH="$ROOT/runtime:$SHARED_NODE_BIN:/usr/bin:/bin" \
-	-- "$SHARED_NODE_BIN/npx" --yes "pnpm@$PNPM_VERSION" install --prod --no-frozen-lockfile --reporter=silent \
+	-- "$SHARED_NODE_BIN/npx" --yes "pnpm@$PNPM_VERSION" install --prod "$lockfile_mode" --reporter=silent \
 	</dev/null 9>&- || reject "production dependencies failed to install"
-# Only node_modules comes back, read with the app user's rights and extracted by root into its own copy.
-runuser -u "$APP_USER" -- tar -C "$scratch/app" -cf - node_modules 9>&- |
-	tar -C "$NEW" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir node_modules ||
-	reject "node_modules could not be copied back"
+# Only node_modules comes back. The app user's tar reads it (hard links stored as plain files); the stream is the app
+# user's to shape, so root extracts it, at most MAX_STREAM_BYTES within COPY_TIMEOUT, into an empty directory of its
+# own and not into the copy: a member such as a link `node_modules -> .` can then only write into that directory.
+# Only a real node_modules directory found there, with no special file, no hard link (one made through a symlink may
+# point anywhere) and no symbolic link resolving outside it, is moved into the copy, and only then is a mode changed.
+modules_in="$(mktemp -d "$STAGE/modules.XXXXXXXX")"
+timeout -k 10 "$COPY_TIMEOUT" runuser -u "$APP_USER" -- tar -C "$scratch/app" --hard-dereference -cf - node_modules 9>&- |
+	head -c "$MAX_STREAM_BYTES" |
+	timeout -k 10 "$COPY_TIMEOUT" tar -C "$modules_in" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir ||
+	reject "node_modules could not be copied back (tar failed, or over $MAX_STREAM_BYTES bytes or ${COPY_TIMEOUT}s)"
 rm -rf "$scratch"
 scratch=""
-[ -d "$NEW/node_modules" ] && [ ! -L "$NEW/node_modules" ] || reject "got no node_modules from the install"
-[ -z "$(find "$NEW/node_modules" ! -type f ! -type d ! -type l -print -quit)" ] ||
-	reject "got special files in node_modules"
+[ -d "$modules_in/node_modules" ] && [ ! -L "$modules_in/node_modules" ] ||
+	reject "got no node_modules directory from the install"
+[ -z "$(find "$modules_in/node_modules" \( \( ! -type f ! -type d ! -type l \) -o \( ! -type d -links +1 \) \) -print -quit)" ] ||
+	reject "got special files or hard links in node_modules"
 # Every link in node_modules must resolve inside it (pnpm links packages within node_modules).
-modules="$(realpath -e -- "$NEW/node_modules")"
+modules="$(realpath -e -- "$modules_in/node_modules")" || reject "node_modules does not resolve"
 resolved="$(find "$modules" -type l -print0 | xargs -0 -r realpath -zm -- | tr '\0' '\n')" ||
 	reject "has a link in node_modules that does not resolve"
 awk -v d="$modules" '$0 != "" && index($0, d "/") != 1 && $0 != d { bad = 1 } END { exit bad }' <<<"$resolved" ||
 	reject "has a link out of node_modules"
-chmod -R u=rwX,go=rX "$NEW/node_modules"
-# Nothing goes live that is not root's and closed to others (a link has no mode of its own).
-[ -z "$(find "$NEW" \( ! -user root -o ! -group root -o \( ! -type l -perm /022 \) \) -print -quit)" ] ||
-	reject "is not root-owned and closed to others after the install"
+mv -T "$modules_in/node_modules" "$NEW/node_modules"
+rm -rf "$modules_in"
+modules_in=""
+chmod -R u=rwX,go=rX,ug-s "$NEW/node_modules"
+# Nothing goes live that is not root's, closed to others and free of setuid/setgid bits (a link has no mode of its own).
+[ -z "$(find "$NEW" \( ! -user root -o ! -group root -o \( ! -type l -perm /022 \) -o -perm /6000 \) -print -quit)" ] ||
+	reject "is not root-owned, closed to others and free of setuid/setgid bits after the install"
 mkdir -p "$ROOT/releases"
 mv "$NEW" "$DST"
 

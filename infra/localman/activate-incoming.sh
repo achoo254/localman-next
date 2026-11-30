@@ -23,6 +23,9 @@ INFRA="$APP_DIR/infra"
 SERVER_IP_FILE="$APP_DIR/server-public-ip"
 NODE="$APP_DIR/runtime/node"
 SETUP_HINT="run infra/localman/deploy.sh --infra-only from an admin machine"
+# The upload is read as one tar stream: larger or slower than this and it is refused.
+MAX_STREAM_BYTES=$((2 * 1024 * 1024 * 1024))
+COPY_TIMEOUT=600
 ID="${1:?usage: localman-activate-incoming <release-id>}"
 [[ "$ID" =~ ^[0-9]{8}-[0-9]{6}-[0-9a-f]{12}$ ]] || { echo "bad release id" >&2; exit 2; }
 [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 1; }
@@ -30,6 +33,11 @@ ID="${1:?usage: localman-activate-incoming <release-id>}"
 # One activation at a time: a CI deploy and a manual release from a dev machine may meet.
 exec 9>/run/localman-activate.lock
 flock -w 600 9 || { echo "another activation still holds /run/localman-activate.lock" >&2; exit 1; }
+
+# Every path root works under starts at a directory only root can change.
+[ -d "$APP_DIR" ] && [ ! -L "$APP_DIR" ] || { echo "$APP_DIR is not a directory: $SETUP_HINT" >&2; exit 1; }
+chown root:root "$APP_DIR"
+chmod 755 "$APP_DIR"
 
 # sudo keeps only the secure path; pm2 lives in /usr/local/bin (activate-release.sh loads Node from root's nvm).
 export PATH="/usr/local/bin:$PATH"
@@ -52,8 +60,11 @@ DST="$APP_DIR/releases/$ID"
 
 # The upload is copied, never moved: a process of the deploy user could keep a working directory or an open
 # directory inside a moved tree and swap a file for a symlink while root works on it. Its tar reads the upload with
-# that user's rights; root only extracts into a directory of its own that nobody else can enter (GNU tar creates a
-# link that points outside only after the last member, so no member is written through one).
+# that user's rights (hard links stored as plain files); root only extracts, at most MAX_STREAM_BYTES within
+# COPY_TIMEOUT, into a directory of its own that nobody else can enter. GNU tar creates a symlink whose target is
+# absolute or climbs with '..' only after the last member, so no member is written through one; but the links it
+# creates (symbolic, or hard links made through such a symlink) may still point outside the copy, so any link is
+# refused before root changes a mode or reads a file of the copy.
 install -d -m 700 -o root -g root "$STAGE"
 NEW="$(mktemp -d "$STAGE/$ID.XXXXXXXX")"
 trap 'rm -rf "$NEW"' EXIT
@@ -61,17 +72,19 @@ reject() {
 	echo "incoming release $ID $1" >&2
 	exit 2
 }
-if ! runuser -u "$DEPLOY_USER" -- tar -C "$SRC" -cf - . 9>&- |
-	tar -C "$NEW" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir; then
+if ! timeout -k 10 "$COPY_TIMEOUT" runuser -u "$DEPLOY_USER" -- tar -C "$SRC" --hard-dereference -cf - . 9>&- |
+	head -c "$MAX_STREAM_BYTES" |
+	timeout -k 10 "$COPY_TIMEOUT" tar -C "$NEW" -xf - --no-same-owner --no-same-permissions --no-overwrite-dir; then
 	rm -rf -- "$SRC"
-	reject "could not be copied"
+	reject "could not be copied (tar failed, or over $MAX_STREAM_BYTES bytes or ${COPY_TIMEOUT}s)"
 fi
 rm -rf -- "$SRC"
-[ -z "$(find "$NEW" ! -type f ! -type d -print -quit)" ] || reject "has links or special files"
+[ -z "$(find "$NEW" \( \( ! -type f ! -type d \) -o \( ! -type d -links +1 \) \) -print -quit)" ] ||
+	reject "has links or special files"
 for part in api/main.mjs api/package.json api/pnpm-lock.yaml web/index.html; do
 	[ -s "$NEW/$part" ] || reject "has no $part"
 done
-chmod -R u=rwX,go=rX "$NEW"
+chmod -R u=rwX,go=rX,ug-s "$NEW"
 printf '%s\n' "$ID" >"$NEW/web/RELEASE"
 
 # Host files come only from the admin path: the release's server scripts are compared, never installed.
@@ -99,8 +112,8 @@ if grep -Eq '__CSP_SCRIPT_HASHES__|__SERVER_PUBLIC_IP__' "$NEW/nginx/localman.ho
 	reject "nginx: placeholder left in localman.hoandat.com.conf"
 fi
 # Everything root's and writable by root only, or nothing goes live.
-[ -z "$(find "$NEW" \( ! -user root -o ! -group root -o -perm /022 \) -print -quit)" ] ||
-	reject "is not root-owned and closed to others after the copy"
+[ -z "$(find "$NEW" \( ! -user root -o ! -group root -o -perm /022 -o -perm /6000 \) -print -quit)" ] ||
+	reject "is not root-owned, closed to others and free of setuid/setgid bits after the copy"
 
 mkdir -p "$APP_DIR/releases"
 mv "$NEW" "$DST"
