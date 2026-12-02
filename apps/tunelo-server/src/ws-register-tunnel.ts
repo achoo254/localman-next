@@ -11,6 +11,10 @@ import { buildTunnelUrl } from "./config/tunnel-domains.js";
 import type { KeyInfo } from "./key-store/key-store-types.js";
 import { createLogger } from "./logger.js";
 import { isMachineSubdomain } from "./machine-subdomain.js";
+import {
+	RESERVED_MESSAGE,
+	isReservedSubdomain,
+} from "./reserved-subdomains.js";
 import { tcpPortManager } from "./tcp-port-manager.js";
 import { currentTenantId } from "./tenancy/tunnel-tenant.js";
 import { tunnelManager } from "./tunnel-manager.js";
@@ -129,6 +133,10 @@ export function handleRegisterTunnel(
 	}
 	if (isMachineSubdomain(requested)) {
 		refuse(HELD_MESSAGE, TUNNEL_REFUSAL_CODES.SUBDOMAIN_HELD);
+		return;
+	}
+	if (isReservedSubdomain(requested)) {
+		refuse(RESERVED_MESSAGE, TUNNEL_REFUSAL_CODES.SUBDOMAIN_HELD);
 		return;
 	}
 	if (atTunnelLimit(keyInfo)) {

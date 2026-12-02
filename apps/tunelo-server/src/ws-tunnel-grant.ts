@@ -11,6 +11,10 @@ import {
 	machineSubdomain,
 } from "./machine-subdomain.js";
 import {
+	RESERVED_MESSAGE,
+	isReservedSubdomain,
+} from "./reserved-subdomains.js";
+import {
 	HELD_MESSAGE,
 	QUOTA_MESSAGE,
 	atMachineLimit,
@@ -64,6 +68,12 @@ export function httpTunnel(
 	if (msg.tcpOnly) return { subdomain: "" };
 	if (isMachineSubdomain(requested)) {
 		return { error: HELD_MESSAGE, code: TUNNEL_REFUSAL_CODES.SUBDOMAIN_HELD };
+	}
+	if (isReservedSubdomain(requested)) {
+		return {
+			error: RESERVED_MESSAGE,
+			code: TUNNEL_REFUSAL_CODES.SUBDOMAIN_HELD,
+		};
 	}
 	return { subdomain: requested };
 }

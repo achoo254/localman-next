@@ -145,7 +145,7 @@ class WsAppRelay {
 			logger.warn({ err, subdomain }, "Browser WS error");
 		});
 
-		logger.info({ subdomain, path }, "Browser WS bridged");
+		logger.info({ subdomain, path: path.split("?")[0] }, "Browser WS bridged");
 	}
 
 	/** Frame from the local app (via client) → forward to the browser. */

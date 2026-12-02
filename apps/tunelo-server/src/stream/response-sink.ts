@@ -5,6 +5,7 @@ import {
 	stripHopByHopHeaders,
 } from "@tunelo/shared";
 import { createLogger } from "../logger.js";
+import { hostOnlyCookies } from "./cookie-scope.js";
 import type { StreamSink } from "./stream-registry.js";
 
 const logger = createLogger("tunelo-relay");
@@ -32,7 +33,7 @@ export function createResponseSink(
 		onStart(status, headers) {
 			if (res.headersSent || res.writableEnded || res.destroyed) return;
 			try {
-				const outHeaders = stripHopByHopHeaders(headers);
+				const outHeaders = hostOnlyCookies(stripHopByHopHeaders(headers));
 				// SSE / unknown-length streams must not be buffered or cached by a
 				// fronting nginx — signal it to relay them straight through.
 				if (needsUnbufferedRelay(headers))
